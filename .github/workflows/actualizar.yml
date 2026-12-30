@@ -1,0 +1,48 @@
+name: Actualizar paquetes
+
+# Cada mes, el día 20, baja de Wikipedia los días del mes siguiente y rearma su paquete.
+# También se puede lanzar a mano desde la pestaña Actions (por ejemplo, para rearmar todo el año).
+on:
+  schedule:
+    - cron: '0 9 20 * *'
+  workflow_dispatch:
+    inputs:
+      meses:
+        description: 'Meses a rearmar, separados por espacios (ej. "01 02"). Vacío = el mes siguiente.'
+        required: false
+        default: ''
+
+permissions:
+  contents: write
+
+concurrency:
+  group: actualizar-paquetes
+  cancel-in-progress: false
+
+jobs:
+  actualizar:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Elegir los meses
+        id: meses
+        env:
+          PEDIDOS: ${{ github.event.inputs.meses }}
+        run: |
+          if [ -n "$PEDIDOS" ]; then echo "lista=$PEDIDOS" >> "$GITHUB_OUTPUT"; else echo "lista=$(date -u -d 'next month' +%m)" >> "$GITHUB_OUTPUT"; fi
+      - name: Bajar Wikipedia en español
+        run: node scripts/bajar-wikipedia.js salida/wikipedia ${{ steps.meses.outputs.lista }}
+      - name: Armar los paquetes
+        run: python3 scripts/armar_paquetes.py salida/wikipedia
+      - name: Guardar en master
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add v1
+          if git diff --cached --quiet; then echo "Sin cambios"; exit 0; fi
+          git commit -q -m "Paquetes actualizados: meses ${{ steps.meses.outputs.lista }}"
+          git push -q origin master
